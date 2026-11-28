@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="JKa’s Schedule &amp; Reminder - Responsive Cloud-Synced Time-Blocking Schedule &amp; Personal Organizer" />
+  <title>JKa’s Schedule &amp; Reminder</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Crect x='7' y='9' width='18' height='16' rx='3' stroke='white' stroke-width='2.2' fill='none'/%3E%3Cline x1='7' y1='14' x2='25' y2='14' stroke='white' stroke-width='2.2'/%3E%3Cline x1='12' y1='6' x2='12' y2='10' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3Cline x1='20' y1='6' x2='20' y2='10' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/store.js" defer></script>
+  <script src="js/views.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Mobile / Compact Drawer Backdrop -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+
+    <!-- LEFT SIDEBAR: MINI CALENDAR, CATEGORIES & DRAGGABLE TASK INBOX -->
+    <aside class="sidebar" id="appSidebar" aria-label="Schedule Controls">
+      <div class="brand-bar">
+        <div class="brand-mark">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="3"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </div>
+          <div>
+            <div class="font-bold text-sm" style="line-height:1.25;">JKa’s Schedule &amp; Reminder</div>
+            <div class="text-xs text-muted">Cloud Life Organizer</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon mobile-only-close" id="closeSidebarBtn" title="Close Menu" aria-label="Close Menu">&#10005;</button>
+      </div>
+
+      <!-- Mini Month Navigator -->
+      <div class="mini-cal">
+        <div class="mini-cal-header">
+          <span class="font-semibold text-xs" id="miniCalMonthLabel">Month Year</span>
+          <div class="flex gap-1">
+            <button type="button" class="btn btn-ghost btn-icon" id="miniCalPrevBtn" style="width:24px;height:24px;" title="Previous Month" aria-label="Previous Month">&lsaquo;</button>
+            <button type="button" class="btn btn-ghost btn-icon" id="miniCalNextBtn" style="width:24px;height:24px;" title="Next Month" aria-label="Next Month">&rsaquo;</button>
+          </div>
+        </div>
+        <div class="mini-cal-grid" id="miniCalGrid"></div>
+      </div>
+
+      <!-- Calendars / Category Filters -->
+      <div>
+        <div class="section-caption">
+          <span>Calendars &amp; Focus Areas</span>
+        </div>
+        <div class="category-list" id="categoryFilterList"></div>
+      </div>
+
+      <!-- Unscheduled Tasks Drawer (Drag onto Calendar or Tap + Block) -->
+      <div class="sidebar-inbox">
+        <div class="section-caption">
+          <span>Unscheduled Tasks</span>
+          <button type="button" class="btn btn-ghost text-xs" id="quickAddInboxBtn" style="padding:0.1rem 0.35rem;color:var(--brand-primary);">+ Add</button>
+        </div>
+        <p class="text-xs text-muted" style="margin-bottom:0.5rem;">
+          Drag onto the calendar grid or click <strong>+ Block</strong> to schedule.
+        </p>
+        <div class="inbox-list" id="sidebarInboxList"></div>
+      </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE AREA -->
+    <div class="main-area">
+      <!-- Top Navigation & Action Bar -->
+      <header class="topbar">
+        <div class="topbar-group topbar-left">
+          <button type="button" class="btn btn-secondary btn-icon" id="toggleSidebarBtn" title="Toggle Sidebar &amp; Mini Calendar" aria-label="Toggle Sidebar">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+              <line x1="9" y1="3" x2="9" y2="21"></line>
+            </svg>
+          </button>
+
+          <div class="flex items-center gap-1">
+            <button type="button" class="btn btn-secondary" id="todayBtn" title="Shortcut: T">Today</button>
+            <button type="button" class="btn btn-ghost btn-icon" id="prevRangeBtn" title="Previous" aria-label="Previous period">&lsaquo;</button>
+            <button type="button" class="btn btn-ghost btn-icon" id="nextRangeBtn" title="Next" aria-label="Next period">&rsaquo;</button>
+          </div>
+
+          <h1 class="range-heading font-bold" id="activeRangeHeading">November 2026</h1>
+        </div>
+
+        <!-- Center Mode Switcher -->
+        <div class="topbar-group topbar-center">
+          <div class="segmented-group" role="tablist" aria-label="Workspace View">
+            <button type="button" class="segmented-btn active" data-mode="week" role="tab" aria-selected="true" title="Shortcut: W">Week</button>
+            <button type="button" class="segmented-btn" data-mode="day" role="tab" aria-selected="false" title="Shortcut: D">Day</button>
+            <button type="button" class="segmented-btn" data-mode="month" role="tab" aria-selected="false" title="Shortcut: M">Month</button>
+            <button type="button" class="segmented-btn" data-mode="organizer" role="tab" aria-selected="false" title="Shortcut: A">Tasks &amp; Routines</button>
+          </div>
+        </div>
+
+        <!-- Right Tools & Create Actions -->
+        <div class="topbar-group topbar-right">
+          <div class="search-box">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input class="input-field" id="globalSearchInput" type="search" placeholder="Search schedule..." aria-label="Search schedule" />
+            <span class="kbd">/</span>
+          </div>
+
+          <!-- Cloud Sync & Account Trigger -->
+          <button type="button" class="sync-pill offline" id="cloudSyncBtn" title="Configure Cloud Sync &amp; Account">
+            <span class="sync-dot"></span>
+            <span id="cloudSyncLabel">Local Only</span>
+          </button>
+
+          <button type="button" class="btn btn-secondary btn-icon" id="exportIcsBtn" title="Export Schedule (.ics)" aria-label="Export Schedule (.ics)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+          </button>
+
+          <button type="button" class="btn btn-secondary btn-icon" id="themeToggleBtn" title="Toggle Light/Dark Theme" aria-label="Toggle Light/Dark Theme">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+
+          <button type="button" class="btn btn-secondary" id="newTaskBtn">+ Task</button>
+          <button type="button" class="btn btn-primary" id="newEventBtn" title="Shortcut: N">+ Event</button>
+        </div>
+      </header>
+
+      <!-- Dynamic Workspace Body -->
+      <main class="workspace-body" id="workspaceBody">
+        <!-- VIEW A: WEEK / DAY TIME-BLOCKING CALENDAR -->
+        <div class="calendar-container" id="timeGridView">
+          <div class="day-split-layout" id="daySplitWrapper">
+            <div class="cal-grid-pane">
+              <div class="cal-scroll-body" id="calScrollBody">
+                <div class="cal-gutter-corner" id="timezoneLabel">LOCAL</div>
+                <div class="cal-days-header" id="calDaysHeader"></div>
+                <div class="time-gutter" id="timeGutter"></div>
+                <div class="cal-columns-grid" id="calColumnsGrid"></div>
+              </div>
+            </div>
+
+            <!-- Right / Bottom Agenda Panel (Visible in Day Mode) -->
+            <aside class="day-agenda-panel hidden" id="dayAgendaPanel" aria-label="Daily Focus &amp; Routines">
+              <div class="summary-card">
+                <div class="flex items-center justify-between" style="margin-bottom:0.5rem;">
+                  <span class="font-bold text-sm" id="daySummaryTitle">Daily Focus Summary</span>
+                  <span class="text-xs font-semibold" style="color:var(--brand-primary);" id="dayHoursBadge">0.0 hrs</span>
+                </div>
+                <p class="text-xs text-secondary" id="daySummarySubtitle">Click any hour slot to block time.</p>
+              </div>
+
+              <div class="summary-card">
+                <div class="section-caption">
+                  <span>One-Click Daily Routines</span>
+                </div>
+                <div class="flex flex-col gap-2" id="dayQuickRoutinesList"></div>
+              </div>
+
+              <div class="summary-card" style="flex:1;">
+                <div class="section-caption">
+                  <span>Daily Scratchpad &amp; Priorities</span>
+                </div>
+                <textarea class="textarea-field" id="dailyScratchpadInput" rows="7" placeholder="Jot down top 3 priorities, meeting notes, or reminders for this day..."></textarea>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <!-- VIEW B: MONTH OVERVIEW -->
+        <div class="month-grid-wrapper hidden" id="monthGridView">
+          <div class="month-scroll-inner">
+            <div class="month-dow-row">
+              <div class="month-dow-cell">Sun</div>
+              <div class="month-dow-cell">Mon</div>
+              <div class="month-dow-cell">Tue</div>
+              <div class="month-dow-cell">Wed</div>
+              <div class="month-dow-cell">Thu</div>
+              <div class="month-dow-cell">Fri</div>
+              <div class="month-dow-cell">Sat</div>
+            </div>
+            <div class="month-cells-grid" id="monthCellsGrid"></div>
+          </div>
+        </div>
+
+        <!-- VIEW C: TASKS & ROUTINES ORGANIZER -->
+        <div class="organizer-layout hidden" id="organizerView">
+          <div class="org-nav-pane">
+            <div class="section-caption" style="padding:0 0.5rem;">Smart Lists</div>
+            <div class="org-filter-list">
+              <button type="button" class="org-filter-btn active" data-task-filter="all">
+                <span>All Tasks</span>
+                <span class="text-xs text-muted tabular-nums" id="countFilterAll">0</span>
+              </button>
+              <button type="button" class="org-filter-btn" data-task-filter="unscheduled">
+                <span>Unscheduled Inbox</span>
+                <span class="text-xs text-muted tabular-nums" id="countFilterUnscheduled">0</span>
+              </button>
+              <button type="button" class="org-filter-btn" data-task-filter="scheduled">
+                <span>Scheduled</span>
+                <span class="text-xs text-muted tabular-nums" id="countFilterScheduled">0</span>
+              </button>
+              <button type="button" class="org-filter-btn" data-task-filter="high">
+                <span>High Priority</span>
+                <span class="text-xs text-muted tabular-nums" id="countFilterHigh">0</span>
+              </button>
+              <button type="button" class="org-filter-btn" data-task-filter="completed">
+                <span>Completed</span>
+                <span class="text-xs text-muted tabular-nums" id="countFilterCompleted">0</span>
+              </button>
+            </div>
+
+            <div class="org-backup-tools">
+              <button type="button" class="btn btn-secondary text-xs" id="exportJsonBackupBtn">Export JSON Backup</button>
+              <label class="btn btn-secondary text-xs" style="cursor:pointer;">
+                <span>Import JSON Backup</span>
+                <input type="file" id="importJsonBackupInput" accept=".json,application/json" class="hidden" />
+              </label>
+              <button type="button" class="btn btn-ghost text-xs" id="resetAllDataBtn" style="color:var(--prio-high);">Reset All Data</button>
+            </div>
+          </div>
+
+          <div class="org-main-pane">
+            <div class="flex items-center justify-between gap-2" style="flex-wrap:wrap;">
+              <div>
+                <h2 class="text-lg font-bold" id="orgListHeading">All Tasks</h2>
+                <p class="text-xs text-secondary">Organize tasks with checklists or schedule them straight onto your calendar.</p>
+              </div>
+              <button type="button" class="btn btn-primary" id="orgAddTaskBtn">+ Add Task</button>
+            </div>
+
+            <form id="inlineTaskForm" class="inline-task-form">
+              <input class="input-field inline-task-input" id="inlineTaskTitle" type="text" placeholder="Add a new task (press Enter)..." required />
+              <select class="select-field inline-task-select" id="inlineTaskCategory" aria-label="Task category">
+                <option value="work">Deep Work</option>
+                <option value="meetings">Meetings</option>
+                <option value="personal">Personal</option>
+                <option value="health">Health</option>
+                <option value="learning">Learning</option>
+              </select>
+              <select class="select-field inline-task-select" id="inlineTaskPriority" aria-label="Task priority">
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="low">Low</option>
+              </select>
+              <button class="btn btn-secondary inline-task-submit" type="submit">Add</button>
+            </form>
+
+            <div class="flex flex-col gap-3" id="organizerTasksContainer"></div>
+          </div>
+
+          <div class="org-routines-pane">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="font-bold text-base">Routine Templates</h3>
+                <p class="text-xs text-secondary">Apply recurring time blocks to any date</p>
+              </div>
+            </div>
+            <div class="routines-grid" id="routinesContainer"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- MODAL: CLOUD SYNC & ACCOUNT AUTHENTICATION -->
+  <div class="modal-backdrop hidden" id="cloudModal">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+      <div class="flex items-center justify-between" style="margin-bottom:1rem;">
+        <div>
+          <h2 class="text-lg font-bold" id="cloudModalTitle">Cloud Sync &amp; Private Account</h2>
+          <p class="text-xs text-secondary">Sync your schedule across desktop and mobile via Supabase</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" id="closeCloudModalBtn" aria-label="Close">&#10005;</button>
+      </div>
+
+      <div id="cloudSignedInPane" class="hidden flex-col gap-3">
+        <div class="summary-card" style="background:var(--bg-subtle);">
+          <div class="text-xs text-muted">Signed in as</div>
+          <div class="font-semibold text-base" id="signedInEmailLabel">user@example.com</div>
+          <div class="text-xs" style="color:var(--cat-personal);margin-top:0.25rem;" id="lastSyncTimeLabel">
+            Cloud sync active
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <button type="button" class="btn btn-secondary w-full" id="forceSyncNowBtn">Sync Now</button>
+          <button type="button" class="btn btn-danger w-full" id="signOutBtn">Sign Out</button>
+        </div>
+      </div>
+
+      <div id="cloudSignedOutPane" class="flex flex-col gap-3">
+        <form id="supabaseConfigForm" class="flex flex-col gap-2" style="padding-bottom:0.85rem;border-bottom:1px solid var(--border-hairline);">
+          <div class="section-caption" style="margin-bottom:0.15rem;">
+            <span>1. Supabase Project Credentials</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sbUrlInput">Project URL</label>
+            <input class="input-field" id="sbUrlInput" type="url" placeholder="https://xyzcompany.supabase.co" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sbKeyInput">Anon Public Key</label>
+            <input class="input-field" id="sbKeyInput" type="password" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." />
+          </div>
+          <button type="submit" class="btn btn-secondary text-xs">Save Supabase Keys</button>
+        </form>
+
+        <form id="authLoginForm" class="flex flex-col gap-2">
+          <div class="section-caption" style="margin-bottom:0.15rem;">
+            <span>2. Sign In or Create Private Account</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="authEmailInput">Email Address</label>
+            <input class="input-field" id="authEmailInput" type="email" placeholder="you@domain.com" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="authPasswordInput">Password (min 6 characters)</label>
+            <input class="input-field" id="authPasswordInput" type="password" minlength="6" placeholder="••••••••" required />
+          </div>
+          <div class="form-row-2" style="margin-top:0.35rem;">
+            <button type="submit" class="btn btn-primary w-full" id="signInSubmitBtn">Sign In</button>
+            <button type="button" class="btn btn-secondary w-full" id="signUpSubmitBtn">Create Account</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE / EDIT SCHEDULE EVENT -->
+  <div class="modal-backdrop hidden" id="eventModal">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="eventModalTitle">
+      <div class="flex items-center justify-between" style="margin-bottom:1.1rem;">
+        <h2 class="text-lg font-bold" id="eventModalTitle">Schedule Time Block</h2>
+        <button type="button" class="btn btn-ghost btn-icon" id="closeEventModalBtn" aria-label="Close">&#10005;</button>
+      </div>
+
+      <form id="eventForm" class="flex flex-col gap-3">
+        <input type="hidden" id="eventIdInput" />
+
+        <div class="form-group">
+          <label class="form-label" for="eventTitleInput">Event Title</label>
+          <input class="input-field" id="eventTitleInput" type="text" placeholder="e.g., Product Architecture Review" required />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="eventDateInput">Date</label>
+            <input class="input-field" id="eventDateInput" type="date" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="eventCategoryInput">Category</label>
+            <select class="select-field" id="eventCategoryInput">
+              <option value="work">Deep Work</option>
+              <option value="meetings">Meetings &amp; Calls</option>
+              <option value="personal">Personal &amp; Errands</option>
+              <option value="health">Health &amp; Fitness</option>
+              <option value="learning">Learning &amp; Reading</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="eventStartInput">Start Time</label>
+            <input class="input-field" id="eventStartInput" type="time" step="900" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="eventEndInput">End Time</label>
+            <input class="input-field" id="eventEndInput" type="time" step="900" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="eventLocationInput">Location or Meeting Link (Optional)</label>
+          <input class="input-field" id="eventLocationInput" type="text" placeholder="e.g., Zoom, Home Office, Studio B" />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="eventNotesInput">Notes / Agenda</label>
+          <textarea class="textarea-field" id="eventNotesInput" rows="3" placeholder="Key talking points, preparation checklist..."></textarea>
+        </div>
+
+        <div class="flex items-center justify-between gap-2" style="flex-wrap:wrap;padding-top:0.25rem;">
+          <label class="flex items-center gap-2 text-xs text-secondary" style="cursor:pointer;">
+            <input type="checkbox" id="eventCompletedCheckbox" />
+            <span>Mark time block as completed</span>
+          </label>
+
+          <label class="flex items-center gap-2 text-xs text-secondary" style="cursor:pointer;">
+            <input type="checkbox" id="saveAsRoutineCheckbox" />
+            <span>Also save as Routine Template</span>
+          </label>
+        </div>
+
+        <div class="flex items-center justify-between gap-2" style="flex-wrap:wrap;margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid var(--border-hairline);">
+          <button type="button" class="btn btn-danger hidden" id="deleteEventBtn">Delete</button>
+          <div class="flex gap-2" style="margin-left:auto;">
+            <button type="button" class="btn btn-secondary" id="cancelEventBtn">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save Event</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE / EDIT TASK -->
+  <div class="modal-backdrop hidden" id="taskModal">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+      <div class="flex items-center justify-between" style="margin-bottom:1.1rem;">
+        <h2 class="text-lg font-bold" id="taskModalTitle">Create Task</h2>
+        <button type="button" class="btn btn-ghost btn-icon" id="closeTaskModalBtn" aria-label="Close">&#10005;</button>
+      </div>
+
+      <form id="taskForm" class="flex flex-col gap-3">
+        <input type="hidden" id="taskIdInput" />
+
+        <div class="form-group">
+          <label class="form-label" for="taskTitleInput">Task Name</label>
+          <input class="input-field" id="taskTitleInput" type="text" placeholder="What needs to get done?" required />
+        </div>
+
+        <div class="form-row-3">
+          <div class="form-group">
+            <label class="form-label" for="taskCategoryInput">Category</label>
+            <select class="select-field" id="taskCategoryInput">
+              <option value="work">Deep Work</option>
+              <option value="meetings">Meetings</option>
+              <option value="personal">Personal</option>
+              <option value="health">Health</option>
+              <option value="learning">Learning</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="taskPriorityInput">Priority</label>
+            <select class="select-field" id="taskPriorityInput">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="taskDurationInput">Est. Duration</label>
+            <select class="select-field" id="taskDurationInput">
+              <option value="30">30 mins</option>
+              <option value="45">45 mins</option>
+              <option value="60" selected>1 hour</option>
+              <option value="90">1.5 hours</option>
+              <option value="120">2 hours</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="taskSubtasksInput">Checklist / Subtasks (one per line)</label>
+          <textarea class="textarea-field" id="taskSubtasksInput" rows="4" placeholder="Draft outline&#10;Review edge cases&#10;Send update"></textarea>
+        </div>
+
+        <div class="flex items-center justify-between gap-2" style="flex-wrap:wrap;margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid var(--border-hairline);">
+          <button type="button" class="btn btn-danger hidden" id="deleteTaskBtn">Delete Task</button>
+          <div class="flex gap-2" style="margin-left:auto;">
+            <button type="button" class="btn btn-secondary" id="cancelTaskBtn">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save Task</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+</body>
+</html>

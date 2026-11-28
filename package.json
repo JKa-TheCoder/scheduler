@@ -1,0 +1,10 @@
+{
+  "name": "jka-schedule-reminder",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Responsive time-blocking schedule, task organizer, and reminder web application.",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test tests/store.test.js"
+  }
+}
