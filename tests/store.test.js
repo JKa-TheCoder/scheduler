@@ -96,3 +96,31 @@ test("parseBackupJSON and CloudOrganizerStore support seed, update, and reset", 
   assert.deepEqual(organizer.get().tasks, []);
   assert.deepEqual(organizer.get().routines, []);
 });
+
+test("normalizeSupabaseUrl strips API subpaths and validateSupabaseConfig rejects secret keys", () => {
+  assert.equal(
+    Store.normalizeSupabaseUrl("https://abc123.supabase.co/rest/v1/"),
+    "https://abc123.supabase.co"
+  );
+  assert.equal(
+    Store.normalizeSupabaseUrl("abc123.supabase.co/auth/v1"),
+    "https://abc123.supabase.co"
+  );
+  assert.equal(
+    Store.normalizeSupabaseUrl("https://supabase.com/dashboard/project/abc123/settings/api"),
+    "https://abc123.supabase.co"
+  );
+
+  const secretCheck = Store.validateSupabaseConfig(
+    "https://abc123.supabase.co/rest/v1",
+    "sb_secret_not_allowed"
+  );
+  assert.equal(secretCheck.ok, false);
+
+  const validCheck = Store.validateSupabaseConfig(
+    "https://abc123.supabase.co/rest/v1",
+    "sb_publishable_valid_key"
+  );
+  assert.equal(validCheck.ok, true);
+  assert.equal(validCheck.config.url, "https://abc123.supabase.co");
+});
