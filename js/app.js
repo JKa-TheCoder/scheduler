@@ -10,6 +10,7 @@
     validateEventInput,
     buildICSContent,
     parseBackupJSON,
+    normalizeSupabaseUrl,
     CloudOrganizerStore,
   } = window.SchedulerStore;
   const Views = window.SchedulerViews;
@@ -40,11 +41,14 @@
     const label = $("#cloudSyncLabel");
     if (!pill || !label) return;
 
-    pill.classList.remove("synced", "syncing", "offline");
+    pill.classList.remove("synced", "syncing", "offline", "error");
     if (cloudStore.user) {
       if (cloudStore.syncStatus === "syncing") {
         pill.classList.add("syncing");
         label.textContent = "Syncing...";
+      } else if (cloudStore.syncStatus === "error") {
+        pill.classList.add("error");
+        label.textContent = "Sync Error";
       } else {
         pill.classList.add("synced");
         label.textContent = "Cloud Synced";
@@ -62,9 +66,16 @@
         signedInPane.classList.add("flex");
         signedOutPane.classList.add("hidden");
         $("#signedInEmailLabel").textContent = cloudStore.user.email || "Authenticated User";
-        $("#lastSyncTimeLabel").textContent = cloudStore.lastSyncedAt
-          ? `Last synced at ${cloudStore.lastSyncedAt.toLocaleTimeString()}`
-          : "Connected to Supabase cloud";
+        const statusEl = $("#lastSyncTimeLabel");
+        if (cloudStore.syncStatus === "error" && cloudStore.lastError) {
+          statusEl.textContent = `Sync error: ${cloudStore.lastError}`;
+          statusEl.style.color = "var(--prio-high)";
+        } else {
+          statusEl.style.color = "var(--cat-personal)";
+          statusEl.textContent = cloudStore.lastSyncedAt
+            ? `Last synced at ${cloudStore.lastSyncedAt.toLocaleTimeString()}`
+            : "Connected to Supabase cloud";
+        }
       } else {
         signedInPane.classList.add("hidden");
         signedInPane.classList.remove("flex");
@@ -485,6 +496,42 @@
       }));
     });
 
+    function getAuthRedirectUrl() {
+      if (!/^https?:$/i.test(window.location.protocol)) return undefined;
+      const cleanPath = window.location.pathname.replace(/\/index\.html$/i, "/");
+      return `${window.location.origin}${cleanPath}`;
+    }
+
+    async function ensureSupabaseReady() {
+      const urlVal = $("#sbUrlInput").value.trim();
+      const keyVal = $("#sbKeyInput").value.trim();
+      const current = store.getSupabaseConfig();
+      const normalizedInput = normalizeSupabaseUrl(urlVal);
+
+      if (
+        !store.supabase ||
+        (urlVal && normalizedInput !== current.url) ||
+        (keyVal && keyVal !== current.anonKey)
+      ) {
+        const res = await store.saveSupabaseConfig(
+          urlVal || current.url,
+          keyVal || current.anonKey
+        );
+        if (!res.ok) {
+          toast(res.error);
+          return false;
+        }
+        $("#sbUrlInput").value = res.config.url;
+        $("#sbKeyInput").value = res.config.anonKey;
+      }
+
+      if (!store.supabase) {
+        toast("Please save your Supabase Project URL and Publishable Key first");
+        return false;
+      }
+      return true;
+    }
+
     // Cloud Sync & Auth Modal
     $("#cloudSyncBtn").addEventListener("click", openCloudModal);
     $("#closeCloudModalBtn").addEventListener("click", closeCloudModal);
@@ -492,20 +539,24 @@
       if (e.target.id === "cloudModal") closeCloudModal();
     });
 
-    $("#supabaseConfigForm").addEventListener("submit", (e) => {
+    $("#supabaseConfigForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const url = $("#sbUrlInput").value.trim();
-      const key = $("#sbKeyInput").value.trim();
-      store.saveSupabaseConfig(url, key);
+      const url = $("#sbUrlInput").value;
+      const key = $("#sbKeyInput").value;
+      const res = await store.saveSupabaseConfig(url, key);
+      if (!res.ok) {
+        toast(res.error);
+        return;
+      }
+      $("#sbUrlInput").value = res.config.url;
+      $("#sbKeyInput").value = res.config.anonKey;
       toast("Supabase credentials saved");
     });
 
     $("#authLoginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!store.supabase) {
-        toast("Please save your Supabase Project URL and Anon Key first");
-        return;
-      }
+      if (!(await ensureSupabaseReady())) return;
+
       const email = $("#authEmailInput").value.trim();
       const password = $("#authPasswordInput").value;
       const { error } = await store.supabase.auth.signInWithPassword({ email, password });
@@ -518,27 +569,39 @@
     });
 
     $("#signUpSubmitBtn").addEventListener("click", async () => {
-      if (!store.supabase) {
-        toast("Please save your Supabase Project URL and Anon Key first");
-        return;
-      }
+      if (!(await ensureSupabaseReady())) return;
+
       const email = $("#authEmailInput").value.trim();
       const password = $("#authPasswordInput").value;
       if (!email || password.length < 6) {
         toast("Enter a valid email and 6+ character password");
         return;
       }
-      const { error } = await store.supabase.auth.signUp({ email, password });
+
+      const redirectTo = getAuthRedirectUrl();
+      const { data, error } = await store.supabase.auth.signUp({
+        email,
+        password,
+        options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+      });
+
       if (error) {
         toast(`Sign up failed: ${error.message}`);
+      } else if (data?.session) {
+        toast("Account created & signed in! Syncing schedule...");
+        closeCloudModal();
       } else {
-        toast("Account created! Check your inbox or sign in now.");
+        toast("Account created! Confirm via email link, then sign in.");
       }
     });
 
     $("#forceSyncNowBtn").addEventListener("click", async () => {
-      await store.pushToCloudNow();
-      toast("Schedule synced to cloud");
+      const res = await store.syncNow();
+      if (res.ok) {
+        toast("Schedule synced with cloud");
+      } else {
+        toast(`Sync failed: ${res.error}`);
+      }
     });
 
     $("#signOutBtn").addEventListener("click", async () => {
@@ -546,6 +609,8 @@
         await store.supabase.auth.signOut();
       }
       store.user = null;
+      store.hasPendingPush = false;
+      store.lastError = null;
       store.setSyncStatus("offline");
       toast("Signed out (switched to local mode)");
       closeCloudModal();
@@ -930,8 +995,16 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && store.user) {
-        store.pullFromCloud();
+        store.syncNow();
       }
+    });
+
+    window.addEventListener("focus", () => {
+      if (store.user) store.syncNow();
+    });
+
+    window.addEventListener("online", () => {
+      if (store.user) store.syncNow();
     });
   }
 
