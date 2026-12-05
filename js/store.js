@@ -414,6 +414,85 @@
     }
   }
 
+  function normalizeSupabaseUrl(rawUrl) {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return "";
+
+    const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+    let parsed;
+    try {
+      parsed = new URL(withProtocol);
+    } catch {
+      return "";
+    }
+
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+
+    // Handle accidentally pasted Supabase dashboard URLs
+    const dashMatch =
+      (parsed.hostname === "supabase.com" || parsed.hostname === "app.supabase.com") &&
+      parsed.pathname.match(/^\/dashboard\/project\/([a-z0-9-]+)/i);
+    if (dashMatch) {
+      return `https://${dashMatch[1]}.supabase.co`;
+    }
+
+    // Hosted Supabase projects must use bare origin (strips /rest/v1, /auth/v1, etc.)
+    if (/\.supabase\.(co|in|red)$/i.test(parsed.hostname)) {
+      return parsed.origin;
+    }
+
+    // Self-hosted / local Supabase: strip known API subpaths & trailing slashes
+    const cleanPath = parsed.pathname
+      .replace(/\/(rest|auth|storage|realtime|functions)\/v1(\/.*)?$/i, "")
+      .replace(/\/+$/, "");
+
+    return `${parsed.origin}${cleanPath}`;
+  }
+
+  function validateSupabaseConfig(rawUrl, rawKey) {
+    const url = normalizeSupabaseUrl(rawUrl);
+    const anonKey = String(rawKey || "").trim();
+
+    if (!url) {
+      return {
+        ok: false,
+        error: "Enter a valid Supabase Project URL (https://<project-ref>.supabase.co).",
+      };
+    }
+
+    try {
+      const { hostname } = new URL(url);
+      if (hostname !== "localhost" && !hostname.includes(".")) {
+        return {
+          ok: false,
+          error: "Enter a full Project URL like https://<project-ref>.supabase.co.",
+        };
+      }
+    } catch {
+      return { ok: false, error: "Invalid Supabase Project URL." };
+    }
+
+    if (!anonKey) {
+      return {
+        ok: false,
+        error: "Enter your Supabase Publishable key (sb_publishable_...).",
+      };
+    }
+
+    if (/^sb_secret_/i.test(anonKey)) {
+      return {
+        ok: false,
+        error:
+          "Never use a Secret key (sb_secret_...) in browser code. Use the Publishable key instead.",
+      };
+    }
+
+    return { ok: true, config: { url, anonKey } };
+  }
+
   class CloudOrganizerStore {
     constructor(onStatusChange) {
       this.listeners = new Set();
@@ -423,7 +502,11 @@
       this.user = null;
       this.syncStatus = "offline";
       this.lastSyncedAt = null;
+      this.lastError = null;
       this.syncTimer = null;
+      this.hasPendingPush = false;
+      this.isPulling = false;
+      this.authSubscription = null;
       this.initCloudClient();
     }
 
@@ -440,52 +523,79 @@
     }
 
     getSupabaseConfig() {
-      if (DEFAULT_SUPABASE_CONFIG.url && DEFAULT_SUPABASE_CONFIG.anonKey) {
-        return DEFAULT_SUPABASE_CONFIG;
-      }
       const storage = getStorage();
-      if (!storage) return { url: "", anonKey: "" };
-      try {
-        const saved = storage.getItem(CLOUD_CFG_KEY);
-        return saved ? JSON.parse(saved) : { url: "", anonKey: "" };
-      } catch {
-        return { url: "", anonKey: "" };
+      let saved = null;
+      if (storage) {
+        try {
+          const raw = storage.getItem(CLOUD_CFG_KEY);
+          if (raw) saved = JSON.parse(raw);
+        } catch {
+          saved = null;
+        }
       }
+
+      const rawUrl = (saved && saved.url) || DEFAULT_SUPABASE_CONFIG.url || "";
+      const rawKey = (saved && saved.anonKey) || DEFAULT_SUPABASE_CONFIG.anonKey || "";
+
+      return {
+        url: normalizeSupabaseUrl(rawUrl),
+        anonKey: String(rawKey).trim(),
+      };
     }
 
-    saveSupabaseConfig(url, anonKey) {
+    async saveSupabaseConfig(url, anonKey) {
+      const validation = validateSupabaseConfig(url, anonKey);
+      if (!validation.ok) return validation;
+
       const storage = getStorage();
       if (storage) {
-        storage.setItem(
-          CLOUD_CFG_KEY,
-          JSON.stringify({ url: url.trim(), anonKey: anonKey.trim() })
-        );
+        storage.setItem(CLOUD_CFG_KEY, JSON.stringify(validation.config));
       }
-      this.initCloudClient();
+
+      await this.initCloudClient();
+      return { ok: true, config: validation.config };
     }
 
     async initCloudClient() {
+      if (this.authSubscription) {
+        try {
+          this.authSubscription.unsubscribe();
+        } catch (_) {}
+        this.authSubscription = null;
+      }
+
       const cfg = this.getSupabaseConfig();
       if (!cfg.url || !cfg.anonKey || !root.supabase) {
         this.supabase = null;
         this.user = null;
+        this.lastError = null;
         this.setSyncStatus("offline");
         return;
       }
 
       try {
-        this.supabase = root.supabase.createClient(cfg.url, cfg.anonKey);
+        this.supabase = root.supabase.createClient(cfg.url, cfg.anonKey, {
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true,
+            detectSessionInUrl: true,
+          },
+        });
+
         const { data } = await this.supabase.auth.getSession();
         this.user = data?.session?.user || null;
 
-        this.supabase.auth.onAuthStateChange((_event, session) => {
+        const { data: subData } = this.supabase.auth.onAuthStateChange((event, session) => {
           this.user = session?.user || null;
-          if (this.user) {
+          if (event === "SIGNED_IN" && this.user) {
             this.pullFromCloud();
-          } else {
+          } else if (event === "SIGNED_OUT" || !this.user) {
+            this.lastError = null;
+            this.hasPendingPush = false;
             this.setSyncStatus("offline");
           }
         });
+        this.authSubscription = subData?.subscription || null;
 
         if (this.user) {
           await this.pullFromCloud();
@@ -494,7 +604,9 @@
         }
       } catch (err) {
         console.error("Supabase init failed:", err);
-        this.setSyncStatus("offline");
+        this.supabase = null;
+        this.lastError = err?.message || "Supabase initialization failed";
+        this.setSyncStatus("error");
       }
     }
 
@@ -504,7 +616,15 @@
     }
 
     async pullFromCloud() {
-      if (!this.supabase || !this.user) return;
+      if (!this.supabase || !this.user) {
+        return { ok: false, error: "Not signed in" };
+      }
+      if (this.hasPendingPush || this.syncTimer) {
+        return this.pushToCloudNow();
+      }
+      if (this.isPulling) return { ok: true };
+
+      this.isPulling = true;
       this.setSyncStatus("syncing");
 
       try {
@@ -521,35 +641,63 @@
           const storage = getStorage();
           if (storage) storage.setItem(STORAGE_KEY, JSON.stringify(this.state));
           this.lastSyncedAt = new Date();
+          this.lastError = null;
           this.notify();
-        } else {
-          await this.pushToCloudNow();
+          this.setSyncStatus("synced");
+          return { ok: true };
         }
-        this.setSyncStatus("synced");
+
+        return await this.pushToCloudNow();
       } catch (err) {
         console.error("Cloud pull error:", err);
-        this.setSyncStatus("offline");
+        this.lastError = err?.message || "Failed to pull schedule from cloud";
+        this.setSyncStatus("error");
+        return { ok: false, error: this.lastError };
+      } finally {
+        this.isPulling = false;
       }
     }
 
     async pushToCloudNow() {
-      if (!this.supabase || !this.user) return;
+      if (!this.supabase || !this.user) {
+        return { ok: false, error: "Not signed in" };
+      }
+
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
       this.setSyncStatus("syncing");
 
       try {
-        const { error } = await this.supabase.from("user_schedules").upsert({
-          user_id: this.user.id,
-          payload: this.state,
-          updated_at: new Date().toISOString(),
-        });
+        const { error } = await this.supabase.from("user_schedules").upsert(
+          {
+            user_id: this.user.id,
+            payload: this.state,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" }
+        );
 
         if (error) throw error;
+
+        this.hasPendingPush = false;
+        this.lastError = null;
         this.lastSyncedAt = new Date();
         this.setSyncStatus("synced");
+        return { ok: true };
       } catch (err) {
         console.error("Cloud push error:", err);
-        this.setSyncStatus("offline");
+        this.hasPendingPush = true;
+        this.lastError = err?.message || "Failed to push schedule to cloud";
+        this.setSyncStatus("error");
+        return { ok: false, error: this.lastError };
       }
+    }
+
+    async syncNow() {
+      if (this.hasPendingPush || this.syncTimer) {
+        return this.pushToCloudNow();
+      }
+      return this.pullFromCloud();
     }
 
     save() {
@@ -563,9 +711,11 @@
       }
 
       if (this.supabase && this.user) {
+        this.hasPendingPush = true;
         this.setSyncStatus("syncing");
         clearTimeout(this.syncTimer);
         this.syncTimer = setTimeout(() => {
+          this.syncTimer = null;
           this.pushToCloudNow();
         }, 650);
       }
@@ -622,6 +772,8 @@
     computeEventLayout,
     buildICSContent,
     parseBackupJSON,
+    normalizeSupabaseUrl,
+    validateSupabaseConfig,
     CloudOrganizerStore,
   };
 });
