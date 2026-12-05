@@ -256,6 +256,8 @@ svg { display: block; flex-shrink: 0; }
 .sync-pill.synced .sync-dot { background: var(--cat-personal); }
 .sync-pill.syncing { background: var(--brand-soft); border-color: var(--cat-work-border); color: var(--brand-primary); }
 .sync-pill.syncing .sync-dot { background: var(--brand-primary); animation: pulse 1s infinite; }
+.sync-pill.error { background: var(--prio-high-bg); border-color: rgba(220, 38, 38, 0.35); color: var(--prio-high); }
+.sync-pill.error .sync-dot { background: var(--prio-high); }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
